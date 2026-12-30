@@ -55,14 +55,25 @@ function ensureCurrentProject() {
 }
 function setCurrentProject(name) { currentProjectName = name; localStorage.setItem(LAST_PROJECT_KEY, name); }
 
+// 解析多值：连续两个及以上点 / 全角点 / 中文句号 / 空格 / 逗号 / 斜杠 / 分号 均可作分隔符
 function parseValues(str, fieldCount) {
-  const parts = str.trim().split(/\s+/).filter(Boolean);
+  let s = String(str).trim();
+  s = s.replace(/[．。]/g, '.');        // 全角点、中文句号 → 英文点
+  s = s.replace(/\.{2,}/g, ' ');        // 连续两个及以上点 → 空格
+  s = s.replace(/[,，;/；\t]+/g, ' ');   // 其他分隔符 → 空格
+  const parts = s.split(/\s+/).filter(Boolean);
+
   if (parts.length !== fieldCount) {
-    return { ok: false, msg: `需要输入 ${fieldCount} 个数字，用空格分隔` };
+    return {
+      ok: false,
+      msg: fieldCount === 1
+        ? '请输入 1 个数字'
+        : `需要输入 ${fieldCount} 个数字，用连续两个点（..）分隔`
+    };
   }
   const values = parts.map(Number);
   if (values.some(v => !Number.isFinite(v))) {
-    return { ok: false, msg: '请输入有效数字（小数用点）' };
+    return { ok: false, msg: '请输入有效数字（小数用单点，多个值用连续两个点分隔）' };
   }
   return { ok: true, values };
 }
@@ -195,7 +206,7 @@ function renderRecord() {
   const pts = sortPoints(project.points || []);
   const recent = [...pts].reverse().slice(0, 5);
   const fieldsHint = project.fields.length > 1
-    ? `按顺序输入 ${project.fields.length} 个数字，用空格分隔：${project.fields.join(' / ')}`
+    ? `按顺序输入 ${project.fields.length} 个数字，用 .. 分隔：${project.fields.join(' / ')}`
     : `输入数值（${project.fields[0]}）`;
 
   app.innerHTML = `
@@ -216,7 +227,7 @@ function renderRecord() {
       </div>
       <div class="field">
         <label>数值</label>
-        <input type="text" inputmode="decimal" id="entryValue" placeholder="例如 131.5 28.3">
+        <input type="text" inputmode="decimal" id="entryValue" placeholder="例如 131.5..28.3">
         <div class="muted-tip" style="margin-top:4px;">${escapeHtml(fieldsHint)}</div>
       </div>
       <div class="field">
@@ -360,10 +371,10 @@ function openEditModal(project, time) {
   const modal = document.getElementById('confirmModal');
   document.getElementById('confirmTitle').textContent = '编辑数据';
   const box = document.getElementById('confirmText');
-  const valStr = pt.values.map(v => v === null ? '' : v).join(' ');
+  const valStr = pt.values.map(v => v === null ? '' : v).join('..');
   box.innerHTML = `
     <div class="field"><label>时间</label><input type="datetime-local" id="editTime" value="${pt.time}"></div>
-    <div class="field"><label>数值（${escapeHtml(project.fields.join(' / '))}，空格分隔）</label>
+    <div class="field"><label>数值（${escapeHtml(project.fields.join(' / '))}，用 .. 分隔）</label>
       <input type="text" inputmode="decimal" id="editValue" value="${escapeHtml(valStr)}"></div>
     <div class="field"><label>备注</label><textarea id="editNote">${escapeHtml(pt.note || '')}</textarea></div>
   `;
@@ -567,7 +578,6 @@ function importData(file) {
           if (Array.isArray(pt.values)) vals = pt.values.map(v => Number.isFinite(Number(v)) ? Number(v) : null);
           else if (pt.value !== undefined) vals = [Number(pt.value)];
           else return;
-          // 对齐字段长度
           while (vals.length < local.fields.length) vals.push(null);
           if (vals.length > local.fields.length) vals = vals.slice(0, local.fields.length);
 
