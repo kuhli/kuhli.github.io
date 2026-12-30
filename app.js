@@ -8,25 +8,36 @@ function loadStore() {
     if (!raw) return { version: 1, projects: [] };
     const data = JSON.parse(raw);
     if (!Array.isArray(data.projects)) data.projects = [];
+    data.projects.forEach(p => normalizeProject(p));
     return data;
   } catch (e) {
     console.error('读取失败', e);
     return { version: 1, projects: [] };
   }
 }
-function saveStore() {
-  localStorage.setItem(STORE_KEY, JSON.stringify(store));
+function saveStore() { localStorage.setItem(STORE_KEY, JSON.stringify(store)); }
+
+function normalizeProject(p) {
+  if (!Array.isArray(p.fields) || p.fields.length === 0) p.fields = ['数值'];
+  if (!Array.isArray(p.points)) p.points = [];
+  p.points.forEach(pt => {
+    if (!Array.isArray(pt.values)) {
+      pt.values = [Number(pt.value)];
+      delete pt.value;
+    }
+    while (pt.values.length < p.fields.length) pt.values.push(null);
+    if (pt.values.length > p.fields.length) pt.values = pt.values.slice(0, p.fields.length);
+  });
 }
 
 let store = loadStore();
-let currentTab = 'record';          // record | trend | data
+let currentTab = 'record';
 let currentProjectName = localStorage.getItem(LAST_PROJECT_KEY) || null;
 let chart = null;
-let editingTime = null;             // 记录页编辑用
 
 /* ================= 工具 ================= */
 function uid() { return 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8); }
-function timeKey(t) { return String(t).slice(0, 16); } // 精确到分钟
+function timeKey(t) { return String(t).slice(0, 16); }
 function formatTime(t) { return String(t).replace('T', ' '); }
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -42,12 +53,21 @@ function ensureCurrentProject() {
   currentProjectName = store.projects.length ? store.projects[0].name : null;
   if (currentProjectName) localStorage.setItem(LAST_PROJECT_KEY, currentProjectName);
 }
-function setCurrentProject(name) {
-  currentProjectName = name;
-  localStorage.setItem(LAST_PROJECT_KEY, name);
+function setCurrentProject(name) { currentProjectName = name; localStorage.setItem(LAST_PROJECT_KEY, name); }
+
+function parseValues(str, fieldCount) {
+  const parts = str.trim().split(/\s+/).filter(Boolean);
+  if (parts.length !== fieldCount) {
+    return { ok: false, msg: `需要输入 ${fieldCount} 个数字，用空格分隔` };
+  }
+  const values = parts.map(Number);
+  if (values.some(v => !Number.isFinite(v))) {
+    return { ok: false, msg: '请输入有效数字（小数用点）' };
+  }
+  return { ok: true, values };
 }
 
-/* ================= 通用确认弹层 ================= */
+/* ================= 确认弹层 ================= */
 function showConfirm(title, text, onOk) {
   document.getElementById('confirmTitle').textContent = title;
   document.getElementById('confirmText').textContent = text;
@@ -68,9 +88,10 @@ function openPicker() {
       const pts = sortPoints(p.points || []);
       const last = pts.length ? formatTime(pts[pts.length - 1].time) : '暂无数据';
       const active = p.name === currentProjectName ? ' style="color:var(--primary);font-weight:700;"' : '';
+      const fields = p.fields.join(' / ');
       return `<div class="modal-list-item" data-name="${encodeURIComponent(p.name)}">
         <div><div${active}>${escapeHtml(p.name)}</div>
-        <div class="meta">${pts.length} 条 · 最近：${last}</div></div>
+        <div class="meta">${escapeHtml(fields)} · ${pts.length} 条 · 最近：${last}</div></div>
         <div>${p.name === currentProjectName ? '✓' : ''}</div>
       </div>`;
     }).join('');
@@ -90,32 +111,52 @@ document.getElementById('pickerNew').onclick = () => {
   openProjectModal('new');
 };
 
-/* ================= 项目新建/改名弹层 ================= */
+/* ================= 项目弹层 ================= */
 let projectModalMode = 'new', projectRenameOld = null;
 
 function openProjectModal(mode, oldName) {
   projectModalMode = mode;
   projectRenameOld = oldName || null;
-  document.getElementById('projectModalTitle').textContent = mode === 'new' ? '新建项目' : '重命名项目';
-  const input = document.getElementById('projectNameInput');
-  input.value = mode === 'rename' ? oldName : '';
+  document.getElementById('projectModalTitle').textContent = mode === 'new' ? '新建项目' : '编辑项目';
+  const nameInput = document.getElementById('projectNameInput');
+  const fieldsInput = document.getElementById('projectFieldsInput');
+  if (mode === 'rename') {
+    const p = getProject(oldName);
+    nameInput.value = oldName;
+    fieldsInput.value = p.fields.join(' ');
+  } else {
+    nameInput.value = '';
+    fieldsInput.value = '';
+  }
   document.getElementById('projectModal').classList.add('open');
-  setTimeout(() => input.focus(), 60);
+  setTimeout(() => nameInput.focus(), 60);
 }
 document.getElementById('projectCancel').onclick = () => document.getElementById('projectModal').classList.remove('open');
 document.getElementById('projectSave').onclick = () => {
   const name = document.getElementById('projectNameInput').value.trim();
+  const fieldsRaw = document.getElementById('projectFieldsInput').value.trim();
   if (!name) { alert('请输入项目名称'); return; }
+  const fields = fieldsRaw ? fieldsRaw.split(/\s+/).filter(Boolean) : ['数值'];
+
   if (projectModalMode === 'new') {
     if (getProject(name)) { alert('已存在同名项目'); return; }
-    store.projects.push({ id: uid(), name, createdAt: new Date().toISOString(), points: [] });
+    store.projects.push({ id: uid(), name, fields, createdAt: new Date().toISOString(), points: [] });
     saveStore();
     setCurrentProject(name);
   } else {
     if (name !== projectRenameOld && getProject(name)) { alert('已存在同名项目'); return; }
     const p = getProject(projectRenameOld);
     if (p) {
+      const oldCount = p.fields.length;
+      if (fields.length !== oldCount && p.points.length > 0) {
+        if (!confirm('字段数量变化后，旧数据字段对应关系会按位置调整，可能不准确。继续？')) return;
+        p.points.forEach(pt => {
+          while (pt.values.length < fields.length) pt.values.push(null);
+          if (pt.values.length > fields.length) pt.values = pt.values.slice(0, fields.length);
+        });
+      }
       p.name = name;
+      p.fields = fields;
       if (currentProjectName === projectRenameOld) setCurrentProject(name);
     }
     saveStore();
@@ -130,10 +171,6 @@ function render() {
   document.querySelectorAll('#tabbar button').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === currentTab);
   });
-  const headerBtn = document.getElementById('headerBtn');
-  headerBtn.style.display = 'none';
-  headerBtn.onclick = null;
-
   if (currentTab === 'record') renderRecord();
   else if (currentTab === 'trend') renderTrend();
   else renderData();
@@ -147,7 +184,7 @@ function renderRecord() {
   if (store.projects.length === 0) {
     app.innerHTML = `
       <div class="card">
-        <div class="empty">还没有项目。先新建一个项目，比如“我的空腹血糖”或“孩子的身高(cm)”。</div>
+        <div class="empty">还没有项目。先新建一个项目。</div>
         <button class="btn block" id="btnFirstProject">＋ 新建项目</button>
       </div>`;
     document.getElementById('btnFirstProject').onclick = () => openProjectModal('new');
@@ -157,13 +194,16 @@ function renderRecord() {
   const project = getProject(currentProjectName);
   const pts = sortPoints(project.points || []);
   const recent = [...pts].reverse().slice(0, 5);
+  const fieldsHint = project.fields.length > 1
+    ? `按顺序输入 ${project.fields.length} 个数字，用空格分隔：${project.fields.join(' / ')}`
+    : `输入数值（${project.fields[0]}）`;
 
   app.innerHTML = `
     <div class="card">
       <div class="project-picker" id="projectPicker">
         <div>
           <div class="name">${escapeHtml(project.name)}</div>
-          <div class="hint">点击切换项目</div>
+          <div class="hint">字段：${escapeHtml(project.fields.join(' / '))} · 点击切换项目</div>
         </div>
         <div style="font-size:20px;color:var(--muted);">▾</div>
       </div>
@@ -176,17 +216,18 @@ function renderRecord() {
       </div>
       <div class="field">
         <label>数值</label>
-        <input type="number" inputmode="decimal" step="any" id="entryValue" placeholder="例如 7.8">
+        <input type="text" inputmode="decimal" id="entryValue" placeholder="例如 131.5 28.3">
+        <div class="muted-tip" style="margin-top:4px;">${escapeHtml(fieldsHint)}</div>
       </div>
       <div class="field">
         <label>备注（可选）</label>
-        <textarea id="entryNote" placeholder="例如 早餐后两小时"></textarea>
+        <textarea id="entryNote" placeholder="例如 早上量"></textarea>
       </div>
       <button class="btn block" id="entrySave">保存记录</button>
     </div>
 
     <div class="card">
-      <div style="font-weight:600;margin-bottom:6px;">最近记录（${project.name}）</div>
+      <div style="font-weight:600;margin-bottom:6px;">最近记录（${escapeHtml(project.name)}）</div>
       ${recent.length === 0 ? '<div class="empty">暂无数据</div>' :
         recent.map(pt => `
           <div class="recent-item">
@@ -195,7 +236,9 @@ function renderRecord() {
               ${pt.note ? `<div class="note">${escapeHtml(pt.note)}</div>` : ''}
             </div>
             <div style="text-align:right;">
-              <div class="value">${pt.value}</div>
+              <div class="vals">
+                ${pt.values.map((v, i) => `<span>${escapeHtml(project.fields[i] || '')}: ${v === null ? '-' : v}</span>`).join('')}
+              </div>
             </div>
           </div>`).join('')}
       <div class="muted-tip" style="margin-top:8px;">完整列表和编辑/删除在“趋势”页。</div>
@@ -214,21 +257,20 @@ function renderRecord() {
     const valueStr = valueInput.value.trim();
     const note = noteInput.value.trim();
     if (!time) { alert('请选择时间'); return; }
-    const value = Number(valueStr);
-    if (valueStr === '' || !Number.isFinite(value)) { alert('请输入有效数字'); return; }
+    const parsed = parseValues(valueStr, project.fields.length);
+    if (!parsed.ok) { alert(parsed.msg); return; }
 
     const key = timeKey(time);
     const existing = project.points.find(p => timeKey(p.time) === key);
     const doSave = () => {
       if (existing) {
         existing.time = key;
-        existing.value = value;
+        existing.values = parsed.values;
         existing.note = note;
       } else {
-        project.points.push({ time: key, value, note });
+        project.points.push({ time: key, values: parsed.values, note });
       }
       saveStore();
-      // 保存后重置，便于连续记录
       timeInput.value = nowLocal();
       valueInput.value = '';
       noteInput.value = '';
@@ -236,7 +278,7 @@ function renderRecord() {
     };
 
     if (existing) {
-      showConfirm('覆盖确认', `“${formatTime(key)}”已有数据（${existing.value}），是否用新值覆盖？`, doSave);
+      showConfirm('覆盖确认', `“${formatTime(key)}”已有数据，是否用新值覆盖？`, doSave);
     } else {
       doSave();
     }
@@ -260,7 +302,7 @@ function renderTrend() {
       <div class="project-picker" id="projectPicker">
         <div>
           <div class="name">${escapeHtml(project.name)}</div>
-          <div class="hint">点击切换项目</div>
+          <div class="hint">字段：${escapeHtml(project.fields.join(' / '))} · 点击切换项目</div>
         </div>
         <div style="font-size:20px;color:var(--muted);">▾</div>
       </div>
@@ -281,7 +323,9 @@ function renderTrend() {
               ${pt.note ? `<div class="note">${escapeHtml(pt.note)}</div>` : ''}
             </div>
             <div style="text-align:right;">
-              <div class="value">${pt.value}</div>
+              <div class="vals">
+                ${pt.values.map((v, i) => `<span>${escapeHtml(project.fields[i] || '')}: ${v === null ? '-' : v}</span>`).join('')}
+              </div>
               <div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end;">
                 <button class="btn small secondary" data-edit="${pt.time}">编辑</button>
                 <button class="btn small danger" data-del="${pt.time}">删除</button>
@@ -307,19 +351,20 @@ function renderTrend() {
     };
   });
 
-  if (pts.length > 0) drawChart(pts); else if (chart) { chart.destroy(); chart = null; }
+  if (pts.length > 0) drawChart(project, pts); else if (chart) { chart.destroy(); chart = null; }
 }
 
-/* 编辑弹层（复用 confirm 弹层不合适，这里用动态简易弹层） */
 function openEditModal(project, time) {
   const pt = project.points.find(p => p.time === time);
   if (!pt) return;
   const modal = document.getElementById('confirmModal');
   document.getElementById('confirmTitle').textContent = '编辑数据';
   const box = document.getElementById('confirmText');
+  const valStr = pt.values.map(v => v === null ? '' : v).join(' ');
   box.innerHTML = `
     <div class="field"><label>时间</label><input type="datetime-local" id="editTime" value="${pt.time}"></div>
-    <div class="field"><label>数值</label><input type="number" inputmode="decimal" step="any" id="editValue" value="${pt.value}"></div>
+    <div class="field"><label>数值（${escapeHtml(project.fields.join(' / '))}，空格分隔）</label>
+      <input type="text" inputmode="decimal" id="editValue" value="${escapeHtml(valStr)}"></div>
     <div class="field"><label>备注</label><textarea id="editNote">${escapeHtml(pt.note || '')}</textarea></div>
   `;
   modal.classList.add('open');
@@ -329,21 +374,21 @@ function openEditModal(project, time) {
     const newValStr = document.getElementById('editValue').value.trim();
     const newNote = document.getElementById('editNote').value.trim();
     if (!newTime) { alert('请选择时间'); return; }
-    const newVal = Number(newValStr);
-    if (newValStr === '' || !Number.isFinite(newVal)) { alert('请输入有效数字'); return; }
+    const parsed = parseValues(newValStr, project.fields.length);
+    if (!parsed.ok) { alert(parsed.msg); return; }
     const newKey = timeKey(newTime);
     const conflict = project.points.find(p => timeKey(p.time) === newKey && p.time !== pt.time);
     if (conflict) {
       showConfirm('覆盖确认', `“${formatTime(newKey)}”已有数据，是否覆盖？`, () => {
         project.points = project.points.filter(p => p.time !== pt.time && p.time !== conflict.time);
-        project.points.push({ time: newKey, value: newVal, note: newNote });
+        project.points.push({ time: newKey, values: parsed.values, note: newNote });
         saveStore();
         modal.classList.remove('open');
         renderTrend();
       });
       return;
     }
-    pt.time = newKey; pt.value = newVal; pt.note = newNote;
+    pt.time = newKey; pt.values = parsed.values; pt.note = newNote;
     saveStore();
     modal.classList.remove('open');
     renderTrend();
@@ -351,43 +396,45 @@ function openEditModal(project, time) {
 }
 
 /* ---------- 图表 ---------- */
-function drawChart(points) {
+const COLORS = ['#2f6fed', '#e5484d', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#4b5563'];
+
+function drawChart(project, points) {
   const canvas = document.getElementById('chart');
   if (!canvas) return;
   if (chart) chart.destroy();
+
   const labels = points.map((_, i) => `#${i + 1}`);
-  const data = points.map(p => p.value);
+  const datasets = project.fields.map((field, idx) => ({
+    label: field,
+    data: points.map(p => p.values[idx] === null ? null : p.values[idx]),
+    borderColor: COLORS[idx % COLORS.length],
+    backgroundColor: COLORS[idx % COLORS.length] + '22',
+    pointRadius: 4,
+    pointHoverRadius: 7,
+    tension: 0.25,
+    spanGaps: true,
+    fill: project.fields.length === 1
+  }));
+
   chart = new Chart(canvas, {
     type: 'line',
-    data: {
-      labels,
-      datasets: [{
-        label: '数值',
-        data,
-        borderColor: '#2f6fed',
-        backgroundColor: 'rgba(47,111,237,.12)',
-        pointRadius: 4,
-        pointHoverRadius: 7,
-        tension: 0.25,
-        fill: true
-      }]
-    },
+    data: { labels, datasets },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       interaction: { mode: 'nearest', intersect: true },
       plugins: {
-        legend: { display: false },
+        legend: { display: project.fields.length > 1, position: 'bottom' },
         tooltip: {
           callbacks: {
-            title: items => {
-              const i = items[0].dataIndex;
-              return formatTime(points[i].time);
-            },
+            title: items => formatTime(points[items[0].dataIndex].time),
             label: item => {
               const p = points[item.dataIndex];
-              const arr = [`数值：${p.value}`];
-              if (p.note) arr.push(`备注：${p.note}`);
+              const arr = [];
+              project.fields.forEach((f, i) => {
+                if (p.values[i] !== null) arr.push(`${f}: ${p.values[i]}`);
+              });
+              if (p.note) arr.push(`备注: ${p.note}`);
               return arr;
             }
           }
@@ -395,7 +442,7 @@ function drawChart(points) {
       },
       scales: {
         x: { title: { display: true, text: '记录顺序' }, ticks: { maxRotation: 0, autoSkip: true } },
-        y: { title: { display: true, text: '数值' }, beginAtZero: false }
+        y: { title: { display: false }, beginAtZero: false }
       }
     }
   });
@@ -419,10 +466,10 @@ function renderData() {
           return `<div class="project-row">
             <div>
               <div class="name">${escapeHtml(p.name)}</div>
-              <div class="meta">${pts.length} 条 · 最近：${last}</div>
+              <div class="meta">${escapeHtml(p.fields.join(' / '))} · ${pts.length} 条 · 最近：${last}</div>
             </div>
             <div style="display:flex;gap:6px;">
-              <button class="btn small secondary" data-rename="${encodeURIComponent(p.name)}">改名</button>
+              <button class="btn small secondary" data-rename="${encodeURIComponent(p.name)}">编辑</button>
               <button class="btn small danger" data-delete="${encodeURIComponent(p.name)}">删除</button>
             </div>
           </div>`;
@@ -508,25 +555,32 @@ function importData(file) {
         const name = ip.name.trim();
         let local = getProject(name);
         if (!local) {
-          local = { id: ip.id || uid(), name, createdAt: ip.createdAt || new Date().toISOString(), points: [] };
+          const fields = Array.isArray(ip.fields) && ip.fields.length ? ip.fields : ['数值'];
+          local = { id: ip.id || uid(), name, fields, createdAt: ip.createdAt || new Date().toISOString(), points: [] };
           store.projects.push(local);
           newProjects++;
         }
         if (!Array.isArray(ip.points)) return;
         ip.points.forEach(pt => {
           if (!pt || !pt.time) return;
-          const val = Number(pt.value);
-          if (!Number.isFinite(val)) return;
+          let vals;
+          if (Array.isArray(pt.values)) vals = pt.values.map(v => Number.isFinite(Number(v)) ? Number(v) : null);
+          else if (pt.value !== undefined) vals = [Number(pt.value)];
+          else return;
+          // 对齐字段长度
+          while (vals.length < local.fields.length) vals.push(null);
+          if (vals.length > local.fields.length) vals = vals.slice(0, local.fields.length);
+
           const key = timeKey(pt.time);
           const note = typeof pt.note === 'string' ? pt.note : '';
           const existing = local.points.find(p => timeKey(p.time) === key);
           if (existing) {
             existing.time = key;
-            existing.value = val;
+            existing.values = vals;
             existing.note = note;
             overwritten++;
           } else {
-            local.points.push({ time: key, value: val, note });
+            local.points.push({ time: key, values: vals, note });
             newPoints++;
           }
         });
