@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="任意趋势">
+<title>任意趋势</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --primary:#2f6fed; --danger:#e5484d; --text:#1f2329; --muted:#6b7280; --border:#e5e7eb; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+         background:var(--bg); color:var(--text); font-size:16px; padding-bottom:calc(64px + env(safe-area-inset-bottom)); }
+  header { position:sticky; top:0; z-index:10; background:var(--card); padding:10px 14px;
+           display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--border); }
+  header .title { font-weight:700; font-size:17px; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .btn { border:none; border-radius:10px; padding:10px 14px; font-size:15px; background:var(--primary); color:#fff; cursor:pointer; }
+  .btn.secondary { background:#e9ecf1; color:var(--text); }
+  .btn.danger { background:var(--danger); }
+  .btn.small { padding:6px 10px; font-size:14px; }
+  .btn.block { width:100%; padding:14px; font-size:17px; font-weight:600; }
+  main { padding:12px; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
+  .field { margin-bottom:12px; }
+  .field label { display:block; font-size:13px; color:var(--muted); margin-bottom:4px; }
+  input, textarea, select { width:100%; font-size:16px; padding:10px 12px; border:1px solid #d1d5db; border-radius:10px; font-family:inherit; background:#fff; }
+  textarea { min-height:56px; resize:vertical; }
+  .project-picker { display:flex; align-items:center; justify-content:space-between; gap:8px; background:var(--card);
+                    border:1px solid var(--border); border-radius:12px; padding:10px 12px; cursor:pointer; }
+  .project-picker .name { font-weight:600; font-size:17px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .project-picker .hint { font-size:12px; color:var(--muted); }
+  .recent-item { display:flex; justify-content:space-between; gap:10px; padding:10px 0; border-bottom:1px solid #eef0f3; }
+  .recent-item:last-child { border-bottom:none; }
+  .recent-item .time { color:var(--muted); font-size:13px; }
+  .recent-item .value { font-weight:600; font-size:16px; }
+  .recent-item .note { color:var(--muted); font-size:13px; margin-top:2px; }
+  .chart-wrap { position:relative; height:300px; }
+  .empty { text-align:center; color:var(--muted); padding:24px 10px; }
+  .tabbar { position:fixed; left:0; right:0; bottom:0; z-index:20; display:flex; background:var(--card);
+            border-top:1px solid var(--border); padding-bottom:env(safe-area-inset-bottom); }
+  .tabbar button { flex:1; border:none; background:transparent; padding:10px 0 8px; font-size:12px; color:var(--muted);
+                   display:flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer; }
+  .tabbar button .icon { font-size:20px; line-height:1; }
+  .tabbar button.active { color:var(--primary); font-weight:600; }
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.45); display:none; align-items:flex-end; z-index:30; }
+  .modal.open { display:flex; }
+  .modal-sheet { background:#fff; width:100%; border-radius:18px 18px 0 0; padding:16px;
+                 padding-bottom:calc(16px + env(safe-area-inset-bottom)); max-height:85vh; overflow:auto; }
+  .modal-sheet h2 { margin:0 0 12px; font-size:18px; }
+  .modal-list-item { padding:12px 4px; border-bottom:1px solid #eef0f3; display:flex; justify-content:space-between; align-items:center; cursor:pointer; }
+  .modal-list-item:last-child { border-bottom:none; }
+  .modal-list-item .meta { font-size:12px; color:var(--muted); }
+  .row { display:flex; gap:10px; }
+  .row .btn { flex:1; }
+  .hidden { display:none !important; }
+  .project-row { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #eef0f3; }
+  .project-row:last-child { border-bottom:none; }
+  .project-row .name { font-weight:600; }
+  .project-row .meta { font-size:12px; color:var(--muted); margin-top:2px; }
+  .muted-tip { font-size:12px; color:var(--muted); line-height:1.6; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title" id="headerTitle">任意趋势</div>
+  <button class="btn small secondary" id="headerBtn" style="display:none;"></button>
+</header>
+
+<main id="app"></main>
+
+<!-- 项目选择器弹层 -->
+<div class="modal" id="pickerModal">
+  <div class="modal-sheet">
+    <h2>选择项目</h2>
+    <div id="pickerList"></div>
+    <div class="row" style="margin-top:14px;">
+      <button class="btn secondary" id="pickerCancel">关闭</button>
+      <button class="btn" id="pickerNew">＋ 新建项目</button>
+    </div>
+  </div>
+</div>
+
+<!-- 新建/重命名项目弹层 -->
+<div class="modal" id="projectModal">
+  <div class="modal-sheet">
+    <h2 id="projectModalTitle">新建项目</h2>
+    <div class="field">
+      <label>项目名称（可带单位，如：孩子的身高(cm)）</label>
+      <input type="text" id="projectNameInput" placeholder="例如：我的空腹血糖、张三的数学平时成绩">
+    </div>
+    <div class="row">
+      <button class="btn secondary" id="projectCancel">取消</button>
+      <button class="btn" id="projectSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 确认弹层（通用） -->
+<div class="modal" id="confirmModal">
+  <div class="modal-sheet">
+    <h2 id="confirmTitle">确认</h2>
+    <div id="confirmText" class="muted-tip" style="font-size:15px;color:var(--text);"></div>
+    <div class="row" style="margin-top:16px;">
+      <button class="btn secondary" id="confirmCancel">取消</button>
+      <button class="btn danger" id="confirmOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<nav class="tabbar" id="tabbar">
+  <button data-tab="record" class="active"><span class="icon">✏️</span>记录</button>
+  <button data-tab="trend"><span class="icon">📈</span>趋势</button>
+  <button data-tab="data"><span class="icon">🗂️</span>数据</button>
+</nav>
+
+<script src="chart.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
