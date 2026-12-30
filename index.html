@@ -24,7 +24,7 @@
   .card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
   .field { margin-bottom:12px; }
   .field label { display:block; font-size:13px; color:var(--muted); margin-bottom:4px; }
-  input, textarea, select { width:100%; font-size:16px; padding:10px 12px; border:1px solid #d1d5db; border-radius:10px; font-family:inherit; background:#fff; }
+  input, textarea { width:100%; font-size:16px; padding:10px 12px; border:1px solid #d1d5db; border-radius:10px; font-family:inherit; background:#fff; }
   textarea { min-height:56px; resize:vertical; }
   .project-picker { display:flex; align-items:center; justify-content:space-between; gap:8px; background:var(--card);
                     border:1px solid var(--border); border-radius:12px; padding:10px 12px; cursor:pointer; }
@@ -35,6 +35,8 @@
   .recent-item .time { color:var(--muted); font-size:13px; }
   .recent-item .value { font-weight:600; font-size:16px; }
   .recent-item .note { color:var(--muted); font-size:13px; margin-top:2px; }
+  .vals { display:flex; flex-wrap:wrap; gap:8px; }
+  .vals span { background:#eef3ff; color:#2f6fed; border-radius:8px; padding:2px 8px; font-size:14px; font-weight:600; }
   .chart-wrap { position:relative; height:300px; }
   .empty { text-align:center; color:var(--muted); padding:24px 10px; }
   .tabbar { position:fixed; left:0; right:0; bottom:0; z-index:20; display:flex; background:var(--card);
@@ -65,12 +67,10 @@
 
 <header>
   <div class="title" id="headerTitle">任意趋势</div>
-  <button class="btn small secondary" id="headerBtn" style="display:none;"></button>
 </header>
 
 <main id="app"></main>
 
-<!-- 项目选择器弹层 -->
 <div class="modal" id="pickerModal">
   <div class="modal-sheet">
     <h2>选择项目</h2>
@@ -82,13 +82,16 @@
   </div>
 </div>
 
-<!-- 新建/重命名项目弹层 -->
 <div class="modal" id="projectModal">
   <div class="modal-sheet">
     <h2 id="projectModalTitle">新建项目</h2>
     <div class="field">
-      <label>项目名称（可带单位，如：孩子的身高(cm)）</label>
-      <input type="text" id="projectNameInput" placeholder="例如：我的空腹血糖、张三的数学平时成绩">
+      <label>项目名称（可带单位）</label>
+      <input type="text" id="projectNameInput" placeholder="例如：孩子的身高体重">
+    </div>
+    <div class="field">
+      <label>数据字段（用空格分隔，可多个；留空则为单字段“数值”）</label>
+      <input type="text" id="projectFieldsInput" placeholder="例如：身高(cm) 体重(kg)">
     </div>
     <div class="row">
       <button class="btn secondary" id="projectCancel">取消</button>
@@ -97,7 +100,6 @@
   </div>
 </div>
 
-<!-- 确认弹层（通用） -->
 <div class="modal" id="confirmModal">
   <div class="modal-sheet">
     <h2 id="confirmTitle">确认</h2>
